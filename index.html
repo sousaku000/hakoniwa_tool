@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f7eee5">
+  <meta name="theme-color" content="#dce6bc">
   <meta name="description" content="オリジナルキャラクターを育てるローカル型の箱庭育成ゲーム">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="styles.css">
@@ -56,6 +56,8 @@
           <button class="care-button" data-care="poke">👉 つっつく</button>
           <button class="care-button" data-care="play">🎈 遊ぶ</button>
         </div>
+        <p id="growthExtra" class="care-message"></p>
+        <button id="evolutionButton" class="primary-button hidden" type="button">進化する</button>
         <p id="careMessage" class="care-message" role="status"></p>
       </section>
     </section>
@@ -100,11 +102,16 @@
       <div id="encyclopediaList" class="character-list"></div>
     </section>
 
+    <section id="screen-events" class="screen" aria-label="イベント一覧"><div class="section-heading"><div><p class="eyebrow">MEMORIES</p><h2>イベント記録</h2></div></div><div id="eventList"></div></section>
+
     <section id="screen-settings" class="screen" aria-label="設定">
       <div class="section-heading"><div><p class="eyebrow">SETTINGS</p><h2>設定・データ管理</h2></div></div>
       <div class="settings-card">
         <h3>表示</h3>
         <label class="toggle-row"><span>アニメーション</span><input id="animationToggle" type="checkbox" checked></label>
+      </div>
+      <div class="settings-card">
+        <h3>表示</h3><label>表示速度<select id="displaySpeed"><option value="0.75">ゆっくり</option><option value="1">標準</option><option value="1.25">速い</option></select></label><button id="eventNavButton" class="secondary-button" type="button">イベント記録を見る</button>
       </div>
       <div class="settings-card">
         <h3>セーブデータ</h3>

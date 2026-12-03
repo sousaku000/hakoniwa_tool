@@ -1,483 +1,67 @@
 (() => {
-  "use strict";
-
-  const DB_NAME = "little-garden-local";
-  const DB_VERSION = 1;
-  const STORE = "game";
-  const SAVE_KEY = "main";
-  const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-  const HUNGER = ["満腹", "普通", "空腹", "空腹限界"];
-  const MOOD = ["最高", "良い", "普通", "悪い", "最悪"];
-
-  let db;
-  let state;
-  let editingId = null;
-  let pendingImage = null;
-  let selectedId = null;
-  let currentRoom = "shared";
-
-  const $ = (id) => document.getElementById(id);
-  const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
-  const now = () => Date.now();
-
-  function openDB() {
-    return new Promise((resolve, reject) => {
-      const request = indexedDB.open(DB_NAME, DB_VERSION);
-      request.onupgradeneeded = () => request.result.createObjectStore(STORE);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-  }
-
-  function readSave() {
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE, "readonly");
-      const req = tx.objectStore(STORE).get(SAVE_KEY);
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => reject(req.error);
-    });
-  }
-
-  function writeSave() {
-    state.meta.updatedAt = now();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE, "readwrite");
-      tx.objectStore(STORE).put(state, SAVE_KEY);
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error || new Error("保存に失敗しました"));
-    });
-  }
-
-  function defaultState() {
-    return {
-      schemaVersion: 1,
-      meta: { createdAt: now(), updatedAt: now() },
-      characters: [],
-      growth: {},
-      rooms: {
-        shared: { background: "warm-room", placements: {} },
-        individual: {}
-      },
-      settings: { animation: true, bgm: false, se: true, bgmVolume: 0.5, seVolume: 0.7 },
-      runtime: { lastOpenedAt: now(), exchangeRemainingMs: null }
-    };
-  }
-
-  function normalizeState(input) {
-    if (!input || typeof input !== "object" || !Array.isArray(input.characters)) {
-      throw new Error("バックアップの形式が正しくありません。");
-    }
-    const safe = defaultState();
-    safe.meta = input.meta && typeof input.meta === "object" ? input.meta : safe.meta;
-    safe.characters = input.characters.filter(c =>
-      c && typeof c.id === "string" && typeof c.name === "string"
-    );
-    safe.growth = input.growth && typeof input.growth === "object" ? input.growth : {};
-    safe.rooms = input.rooms && typeof input.rooms === "object" ? input.rooms : safe.rooms;
-    safe.settings = { ...safe.settings, ...(input.settings || {}) };
-    safe.runtime = { ...safe.runtime, ...(input.runtime || {}) };
-    safe.schemaVersion = 1;
-    for (const c of safe.characters) {
-      if (!safe.growth[c.id]) safe.growth[c.id] = defaultGrowth();
-    }
-    return safe;
-  }
-
-  function defaultGrowth() {
-    return {
-      level: 1, exp: 0, hunger: 1, mood: 2, affinity: 0,
-      hungerElapsedMs: 0, moodElapsedMs: 0, lastUpdatedAt: now(),
-      cooldownUntil: 0, sleep: { wake: "08:00", sleep: "23:00" },
-      evolutionStage: 0, unlockedEvents: [], seenEvents: []
-    };
-  }
-
-  function getCharacter(id) { return state.characters.find(c => c.id === id); }
-  function getGrowth(id) { return state.growth[id] || (state.growth[id] = defaultGrowth()); }
-
-  function applyOfflineProgress() {
-    const current = now();
-    for (const character of state.characters) {
-      const growth = getGrowth(character.id);
-      const elapsed = Math.max(0, current - (growth.lastUpdatedAt || current));
-      if (!elapsed) continue;
-      // Offline progression: apply basic EXP by hourly segments.
-      // Detailed hunger/mood probability tuning remains a later balancing step.
-      const hours = elapsed / 3600000;
-      growth.exp += hours * 0.5;
-      growth.lastUpdatedAt = current;
-      processLevelUps(growth);
-    }
-    state.runtime.lastOpenedAt = current;
-  }
-
-  function expNeeded(level) { return Math.ceil(100 * Math.pow(1.2, Math.max(0, level - 1))); }
-  function processLevelUps(growth) {
-    while (growth.exp >= expNeeded(growth.level)) {
-      growth.exp -= expNeeded(growth.level);
-      growth.level += 1;
-    }
-  }
-
-  function showScreen(name) {
-    document.querySelectorAll(".screen").forEach(el => el.classList.toggle("active", el.id === `screen-${name}`));
-    document.querySelectorAll(".nav-button").forEach(el => el.classList.toggle("active", el.dataset.screen === name));
-    if (name === "characters") renderCharacterList();
-    if (name === "encyclopedia") renderEncyclopedia();
-  }
-
-  function renderRoom() {
-    const layer = $("characterLayer");
-    layer.replaceChildren();
-    const visible = currentRoom === "shared"
-      ? state.characters
-      : state.characters.filter(c => c.id === selectedId);
-    $("emptyRoom").classList.toggle("hidden", visible.length > 0);
-    $("roomCaption").textContent = currentRoom === "shared" ? "みんなが過ごすお部屋" : "選んだ子のお部屋";
-    for (const [index, character] of visible.entries()) {
-      const growth = getGrowth(character.id);
-      const placement = state.rooms.shared.placements[character.id] || { x: 25 + (index % 3) * 25, y: 58 };
-      const button = document.createElement("button");
-      button.className = `pet${selectedId === character.id ? " selected" : ""}`;
-      button.style.left = `${placement.x}%`;
-      button.style.top = `${placement.y}%`;
-      button.type = "button";
-      button.setAttribute("aria-label", `${character.name}を選択`);
-      if (character.image) {
-        const img = document.createElement("img");
-        img.src = character.image;
-        img.alt = "";
-        button.append(img);
-      } else {
-        const placeholder = document.createElement("span");
-        placeholder.className = "pet-placeholder";
-        placeholder.textContent = "🐣";
-        button.append(placeholder);
-      }
-      const name = document.createElement("span");
-      name.className = "pet-name";
-      name.textContent = character.name;
-      button.append(name);
-      button.addEventListener("click", (event) => {
-        event.stopPropagation();
-        selectedId = character.id;
-        renderRoom();
-        renderSelected();
-        showPendingEventsPlaceholder();
-      });
-      layer.append(button);
-    }
-    renderSelected();
-  }
-
-  function renderSelected() {
-    const panel = $("selectedPanel");
-    const character = selectedId ? getCharacter(selectedId) : null;
-    panel.classList.toggle("hidden", !character);
-    if (!character) return;
-    const growth = getGrowth(character.id);
-    $("selectedName").textContent = character.name;
-    $("selectedLevel").textContent = `Lv.${growth.level}`;
-    $("statHunger").textContent = HUNGER[growth.hunger] || "普通";
-    $("statMood").textContent = MOOD[growth.mood] || "普通";
-    $("statAffinity").textContent = growth.affinity;
-  }
-
-  function showPendingEventsPlaceholder() {
-    // Special-event playback is added in the event-system implementation phase.
-  }
-
-  function renderCharacterList() {
-    const list = $("characterList");
-    list.replaceChildren();
-    if (!state.characters.length) {
-      const note = document.createElement("p");
-      note.className = "empty-note";
-      note.textContent = "まだキャラクターが登録されていません。新規登録からお迎えできます。";
-      list.append(note);
-      return;
-    }
-    for (const character of state.characters) {
-      const growth = getGrowth(character.id);
-      const card = document.createElement("article");
-      card.className = "character-card";
-      if (character.image) {
-        const img = document.createElement("img");
-        img.src = character.image;
-        img.alt = "";
-        card.append(img);
-      } else {
-        const ph = document.createElement("div");
-        ph.className = "card-placeholder";
-        ph.textContent = "🐣";
-        card.append(ph);
-      }
-      const info = document.createElement("div");
-      info.className = "card-info";
-      const name = document.createElement("strong");
-      name.textContent = character.name;
-      const level = document.createElement("span");
-      level.textContent = `Lv.${growth.level}`;
-      info.append(name, level);
-      const actions = document.createElement("div");
-      actions.className = "card-actions";
-      const edit = document.createElement("button");
-      edit.textContent = "編集";
-      edit.addEventListener("click", () => openEditor(character.id));
-      const remove = document.createElement("button");
-      remove.textContent = "削除";
-      remove.addEventListener("click", () => deleteCharacter(character.id));
-      actions.append(edit, remove);
-      card.append(info, actions);
-      list.append(card);
-    }
-  }
-
-  function renderEncyclopedia() {
-    const list = $("encyclopediaList");
-    list.replaceChildren();
-    for (const character of state.characters) {
-      const row = document.createElement("article");
-      row.className = "character-card";
-      if (character.image) {
-        const img = document.createElement("img");
-        img.src = character.image;
-        img.alt = "";
-        row.append(img);
-      } else {
-        const ph = document.createElement("div");
-        ph.className = "card-placeholder";
-        ph.textContent = "🐣";
-        row.append(ph);
-      }
-      const info = document.createElement("div");
-      info.className = "card-info";
-      const name = document.createElement("strong");
-      name.textContent = character.name;
-      const desc = document.createElement("span");
-      desc.textContent = character.personality || "プロフィール未登録";
-      info.append(name, desc);
-      row.append(info);
-      list.append(row);
-    }
-  }
-
-  function openEditor(id = null) {
-    editingId = id;
-    pendingImage = null;
-    const character = id ? getCharacter(id) : null;
-    $("characterForm").reset();
-    $("characterImage").required = !character?.image;
-    $("editorTitle").textContent = character ? "キャラクターを編集" : "新しいキャラクター";
-    $("characterName").value = character?.name || "";
-    $("characterPersonality").value = character?.personality || "";
-    $("characterFirstPerson").value = character?.firstPerson || "";
-    $("characterSecondPerson").value = character?.secondPerson || "";
-    $("characterOther").value = character?.other || "";
-    $("imagePreview").innerHTML = character?.image ? `<img alt="" src="${character.image}">` : "+";
-    $("editorMessage").textContent = "";
-    showScreen("editor");
-  }
-
-  async function fileToDataURL(file) {
-    if (file.size > MAX_IMAGE_BYTES) throw new Error("画像は5MB以下にしてください。");
-    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
-      throw new Error("PNG・JPG・WebP画像を選択してください。");
-    }
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = () => reject(new Error("画像を読み込めませんでした。"));
-      reader.readAsDataURL(file);
-    });
-  }
-
-  async function saveCharacter(event) {
-    event.preventDefault();
-    try {
-      const name = $("characterName").value.trim();
-      if (!name) throw new Error("名前を入力してください。");
-      const old = editingId ? getCharacter(editingId) : null;
-      const image = pendingImage || old?.image;
-      if (!image) throw new Error("通常画像を登録してください。");
-      const id = old?.id || uid();
-      const character = {
-        id, name, image,
-        personality: $("characterPersonality").value.trim(),
-        firstPerson: $("characterFirstPerson").value.trim(),
-        secondPerson: $("characterSecondPerson").value.trim(),
-        other: $("characterOther").value.trim(),
-        createdAt: old?.createdAt || now(),
-        updatedAt: now()
-      };
-      if (old) state.characters = state.characters.map(c => c.id === id ? character : c);
-      else {
-        state.characters.push(character);
-        state.growth[id] = defaultGrowth();
-      }
-      await writeSave();
-      selectedId = id;
-      showScreen("characters");
-      renderRoom();
-    } catch (error) {
-      $("editorMessage").textContent = error.message || "保存に失敗しました。";
-    }
-  }
-
-  async function deleteCharacter(id) {
-    const character = getCharacter(id);
-    if (!character || !confirm(`「${character.name}」を削除しますか？育成データも削除されます。`)) return;
-    state.characters = state.characters.filter(c => c.id !== id);
-    delete state.growth[id];
-    delete state.rooms.shared.placements[id];
-    for (const c of state.characters) {
-      if (c.relationships) c.relationships = c.relationships.filter(r => r.characterId !== id);
-    }
-    if (selectedId === id) selectedId = null;
-    await writeSave();
-    renderCharacterList();
-    renderRoom();
-  }
-
-  async function care(type) {
-    const character = selectedId ? getCharacter(selectedId) : null;
-    if (!character) return;
-    const growth = getGrowth(character.id);
-    if (growth.cooldownUntil > now()) {
-      $("careMessage").textContent = `あと${Math.ceil((growth.cooldownUntil - now()) / 60000)}分待ってね。`;
-      return;
-    }
-    if (type === "feed") {
-      growth.hunger = Math.max(0, growth.hunger - 2);
-      growth.mood = Math.max(0, growth.mood - 2);
-      growth.exp += 5;
-      $("careMessage").textContent = `${character.name}にごはんをあげたよ。`;
-    } else if (type === "poke") {
-      const moodUp = Math.floor(Math.random() * 3);
-      const affinityUp = Math.floor(Math.random() * 3);
-      growth.mood = Math.max(0, growth.mood - moodUp);
-      growth.affinity = Math.min(100, growth.affinity + affinityUp);
-      growth.exp += 3;
-      $("careMessage").textContent = `${character.name}をつっついたよ。`;
-    } else {
-      const moodUp = Math.floor(Math.random() * 3);
-      const affinityUp = Math.floor(Math.random() * 3);
-      growth.mood = Math.max(0, growth.mood - moodUp);
-      growth.affinity = Math.min(100, growth.affinity + affinityUp);
-      growth.exp += 10;
-      $("careMessage").textContent = `${character.name}と遊んだよ。`;
-    }
-    growth.cooldownUntil = now() + 10 * 60 * 1000;
-    growth.lastUpdatedAt = now();
-    processLevelUps(growth);
-    await writeSave();
-    renderSelected();
-  }
-
-  function setupEvents() {
-    document.querySelectorAll(".nav-button").forEach(button =>
-      button.addEventListener("click", () => showScreen(button.dataset.screen)));
-    $("settingsShortcut").addEventListener("click", () => showScreen("settings"));
-    $("addCharacterButton").addEventListener("click", () => openEditor());
-    $("emptyAddButton").addEventListener("click", () => openEditor());
-    $("backToCharacters").addEventListener("click", () => showScreen("characters"));
-    $("cancelEditor").addEventListener("click", () => showScreen("characters"));
-    $("characterForm").addEventListener("submit", saveCharacter);
-    $("characterImage").addEventListener("change", async (event) => {
-      const file = event.target.files?.[0];
-      if (!file) return;
-      try {
-        pendingImage = await fileToDataURL(file);
-        $("imagePreview").innerHTML = `<img alt="" src="${pendingImage}">`;
-        $("editorMessage").textContent = "";
-      } catch (error) {
-        $("editorMessage").textContent = error.message;
-        event.target.value = "";
-      }
-    });
-    $("deselectButton").addEventListener("click", () => { selectedId = null; renderRoom(); });
-    $("room").addEventListener("click", (event) => {
-      if (event.target.closest(".pet")) return;
-      selectedId = null;
-      renderRoom();
-    });
-    document.querySelectorAll("[data-care]").forEach(button =>
-      button.addEventListener("click", () => care(button.dataset.care)));
-    document.querySelectorAll("[data-room]").forEach(button => button.addEventListener("click", () => {
-      currentRoom = button.dataset.room;
-      document.querySelectorAll("[data-room]").forEach(b => b.classList.toggle("active", b === button));
-      renderRoom();
-    }));
-    $("animationToggle").addEventListener("change", async (event) => {
-      state.settings.animation = event.target.checked;
-      document.body.classList.toggle("reduce-motion", !event.target.checked);
-      await writeSave();
-    });
-    $("exportButton").addEventListener("click", exportBackup);
-    $("importFile").addEventListener("change", importBackup);
-    $("deleteAllButton").addEventListener("click", async () => {
-      if (!confirm("すべてのキャラクターとセーブデータを削除します。この操作は元に戻せません。")) return;
-      state = defaultState();
-      selectedId = null;
-      await writeSave();
-      renderRoom();
-      showScreen("settings");
-      $("settingsMessage").textContent = "すべてのデータを削除しました。";
-    });
-  }
-
-  function exportBackup() {
-    const blob = new Blob([JSON.stringify(state)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `little-garden-backup-${new Date().toISOString().slice(0,10)}.json`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-    $("settingsMessage").textContent = "バックアップを書き出しました。";
-  }
-
-  async function importBackup(event) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    try {
-      if (file.size > 100 * 1024 * 1024) throw new Error("バックアップファイルが大きすぎます。");
-      const parsed = JSON.parse(await file.text());
-      const restored = normalizeState(parsed);
-      if (!confirm("現在のセーブデータを読み込んだ内容で置き換えますか？")) return;
-      state = restored;
-      await writeSave();
-      selectedId = null;
-      renderRoom();
-      $("settingsMessage").textContent = "バックアップを復元しました。";
-    } catch (error) {
-      $("settingsMessage").textContent = error.message || "読み込みに失敗しました。";
-    } finally {
-      event.target.value = "";
-    }
-  }
-
-  async function init() {
-    try {
-      db = await openDB();
-      const saved = await readSave();
-      state = saved ? normalizeState(saved) : defaultState();
-      applyOfflineProgress();
-      await writeSave();
-      $("animationToggle").checked = state.settings.animation !== false;
-      document.body.classList.toggle("reduce-motion", !state.settings.animation);
-      setupEvents();
-      renderRoom();
-      renderCharacterList();
-    } catch (error) {
-      document.body.innerHTML = `<main style="padding:24px;color:#51483f"><h1>保存領域を開けませんでした</h1><p>このブラウザでIndexedDBが利用できるか確認してください。</p><p>${String(error.message || error)}</p></main>`;
-    }
-  }
-
-  if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-    window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js").catch(() => {}));
-  }
-
-  init();
+  'use strict';
+  const DB='little-garden-local', STORE='game', KEY='main', MAX_IMAGE=5*1024*1024;
+  const HUNGER=['満腹','普通','空腹','空腹限界'], MOOD=['最高','良い','普通','悪い','最悪'];
+  let db,state,editingId=null,pendingImage=null,pendingStateImages={},pendingOtherImages=[],pendingStageImages={},selectedId=null,currentRoom='shared',exchange=null,exchangeTimer=null;
+  const otherImageClocks={}, imageModes={};
+  const QUOTE_TYPES=[['general','ふだん'],['sleep','睡眠中'],['wake','起床時'],['feed','ごはん'],['poke','つっつく'],['play','遊ぶ'],['exchange','交流']];
+  const $=id=>document.getElementById(id), now=()=>Date.now(), uid=()=>crypto.randomUUID?.()||`${Date.now()}-${Math.random()}`;
+  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+  const safe=(v,f)=>v===undefined||v===null?f:v;
+  function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open(DB,2);r.onupgradeneeded=()=>{if(!r.result.objectStoreNames.contains(STORE))r.result.createObjectStore(STORE)};r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+  function read(){return new Promise((res,rej)=>{const r=db.transaction(STORE).objectStore(STORE).get(KEY);r.onsuccess=()=>res(r.result||null);r.onerror=()=>rej(r.error)})}
+  function save(){state.meta.updatedAt=now();return new Promise((res,rej)=>{const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).put(state,KEY);tx.oncomplete=res;tx.onerror=()=>rej(tx.error);tx.onabort=()=>rej(tx.error)})}
+  function growthDefault(){return {level:1,exp:0,hunger:1,mood:2,affinity:0,lastUpdatedAt:now(),hungerElapsed:0,moodElapsed:0,cooldownUntil:0,wake:'08:00',sleep:'23:00',hungerSpeed:'normal',stage:0,seenEvents:[],exchangeRemaining:null,exchangeNextAt:now()+randInterval(30,60),lastMoodCheck:now(),lastSleepCheck:now()}}
+  function defaultState(){return {schemaVersion:2,meta:{createdAt:now(),updatedAt:now()},characters:[],growth:{},rooms:{shared:{background:'warm-room',placements:{}},individual:{}},settings:{animation:true,se:false,bgm:false,seVolume:.7,bgmVolume:.5,displaySpeed:1},runtime:{lastOpenedAt:now()},exchangeLog:[]}}
+  function randInterval(min,max){return (min+Math.random()*(max-min))*60000}
+  function normalize(s){if(!s||!Array.isArray(s.characters))throw Error('バックアップの形式が正しくありません');const d=defaultState();d.meta=s.meta||d.meta;d.characters=s.characters.filter(c=>c&&typeof c.id==='string'&&typeof c.name==='string').map(c=>({...c,quotes:c.quotes||{},stages:Array.isArray(c.stages)?c.stages:[],events:Array.isArray(c.events)?c.events:[],relationships:Array.isArray(c.relationships)?c.relationships:[]}));d.growth={...(s.growth||{})};d.rooms={...d.rooms,...(s.rooms||{})};d.settings={...d.settings,...(s.settings||{})};d.runtime={...d.runtime,...(s.runtime||{})};d.exchangeLog=Array.isArray(s.exchangeLog)?s.exchangeLog:[];for(const c of d.characters){const old=d.growth[c.id]||{};const x={...growthDefault(),...old};x.wake=validClock(x.wake)?x.wake:'08:00';x.sleep=validClock(x.sleep)?x.sleep:'23:00';x.hungerSpeed=['slow','normal','fast'].includes(x.hungerSpeed)?x.hungerSpeed:'normal';x.level=Math.max(1,Number(x.level)||1);x.exp=Math.max(0,Number(x.exp)||0);x.hunger=clamp(Number(x.hunger)||0,0,3);x.mood=clamp(Number(x.mood??2),0,4);x.affinity=clamp(Number(x.affinity)||0,0,100);x.seenEvents=Array.isArray(x.seenEvents)?x.seenEvents:[];d.growth[c.id]=x;}return d}
+  function validClock(v){return typeof v==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v)}
+  function char(id){return state.characters.find(c=>c.id===id)} function g(id){const x=state.growth[id]||(state.growth[id]=growthDefault());x.wake=validClock(x.wake)?x.wake:'08:00';x.sleep=validClock(x.sleep)?x.sleep:'23:00';x.hungerSpeed=['slow','normal','fast'].includes(x.hungerSpeed)?x.hungerSpeed:'normal';return x}
+  function expNeeded(l){return Math.ceil(100*Math.pow(1.2,Math.max(0,l-1)))}
+  function levelUps(x){let n=0;while(x.exp>=expNeeded(x.level)){x.exp-=expNeeded(x.level);x.level++;n++}return n}
+  function isSleeping(x,t=now()){const wake=validClock(x.wake)?x.wake:'08:00',sleep=validClock(x.sleep)?x.sleep:'23:00';const [wh,wm]=wake.split(':').map(Number),[sh,sm]=sleep.split(':').map(Number);const m=new Date(t).getHours()*60+new Date(t).getMinutes(),w=wh*60+wm,s=sh*60+sm;return w<s?m<s||m>=w:m<s&&m>=w}
+  function rateMood(x){return [1.5,1.25,1,.75,.5][x.mood]||1}
+  function rateHunger(x){return [1.25,1,.75,.5][x.hunger]||1}
+  function hungerHours(x){return ({slow:12,normal:8,fast:5})[x.hungerSpeed]||8}
+  function progress(x,from,to){let cursor=from;while(cursor<to){const step=Math.min(to,cursor+15*60000),mid=(cursor+step)/2,hrs=(step-cursor)/3600000,sleep=isSleeping(x,mid);x.exp+=hrs*(sleep?.5:1)*rateMood(x)*rateHunger(x);if(!sleep){x.hungerElapsed+=hrs;const unit=hungerHours(x);while(x.hungerElapsed>=unit){x.hungerElapsed-=unit;x.hunger=clamp(x.hunger+1,0,3)}}else{x.moodElapsed+=(step-cursor)/3600000;while(x.moodElapsed>=8){x.moodElapsed-=8;x.mood=clamp(x.mood-1,0,4)}}if(!sleep&&step-x.lastMoodCheck>=6*3600000){x.lastMoodCheck=step;const chance=x.hunger===3?.55:.28;const lvResist=x.level>=30?.65:x.level>=20?.5:x.level>=10?.3:0;if(Math.random()<chance*(1-lvResist))x.mood=clamp(x.mood+1,0,4)}cursor=step}levelUps(x);x.lastUpdatedAt=to}
+  function applyOffline(){const t=now();for(const c of state.characters){const x=g(c.id);progress(x,Math.min(x.lastUpdatedAt||t,t),t)}state.runtime.lastOpenedAt=t}
+  function screen(n){document.querySelectorAll('.screen').forEach(e=>e.classList.toggle('active',e.id===`screen-${n}`));document.querySelectorAll('.nav-button').forEach(e=>e.classList.toggle('active',e.dataset.screen===n));if(n==='home')renderRoom();if(n==='characters')renderList();if(n==='encyclopedia')renderBook();if(n==='events')renderEvents()}
+  function imgNode(src,cls){const i=document.createElement('img');i.src=src;i.alt='';if(cls)i.className=cls;return i}
+  function baseImage(c,x){return c.stages?.[x.stage]?.image||c.image}
+  function characterImage(c,x,t=now()){const base=baseImage(c,x),images=c.images||{},mode=isSleeping(x,t)?'sleep':x.mood<=1?'happy':x.mood>=3?'unhappy':'neutral';imageModes[c.id]=mode;if(mode==='sleep')return images.sleep||base;if(mode==='happy')return images.happy||base;if(mode==='unhappy')return images.unhappy||base;const others=Array.isArray(images.others)?images.others:[];if(!others.length)return base;let clock=otherImageClocks[c.id];if(!clock||clock.nextAt<=t){let index=Math.floor(Math.random()*others.length);if(others.length>1&&clock&&index===clock.index)index=(index+1+Math.floor(Math.random()*(others.length-1)))%others.length;clock=otherImageClocks[c.id]={index,nextAt:t+randInterval(3,5)};}return others[clock.index]?.image||base}
+  function filePickerMarkup(id,title,multiple=false){return `<label class="mini-image-picker"><span>${title}</span><span class="mini-image-preview" id="preview-${id}">＋</span><input id="${id}" type="file" accept="image/png,image/jpeg,image/webp" ${multiple?'multiple':''}></label>`}
+  function quoteRowsMarkup(){return QUOTE_TYPES.map(([key,label])=>`<section class="editor-subcard"><h4>${label}のセリフ</h4><div id="quotes-${key}" class="repeat-list"></div><button type="button" class="secondary-button add-row" data-add-quote="${key}">＋ セリフを追加</button></section>`).join('')}
+  function addQuoteRow(type,item={}){const wrap=$(`quotes-${type}`);if(!wrap)return;const row=document.createElement('div');row.className='repeat-row quote-row';row.innerHTML=`<label>解放レベル<input type="number" min="1" max="999" class="quote-level" value="${Math.max(1,Number(item.level)||1)}"></label><label>セリフ<textarea class="quote-text" rows="2" maxlength="500" placeholder="セリフを入力"></textarea></label><button type="button" class="remove-row">削除</button>`;row.querySelector('.quote-text').value=item.text||'';row.querySelector('.remove-row').onclick=()=>row.remove();wrap.append(row)}
+  function addStageRow(item={}){const wrap=$('stageRows');const row=document.createElement('div');row.className='editor-subcard stage-row';row.innerHTML=`<div class="two-fields"><label>進化後の名前<input class="stage-name" maxlength="30" placeholder="例：おとなの姿"></label><label>必要レベル<input class="stage-level" type="number" min="1" max="999" value="${Math.max(1,Number(item.level)||10)}"></label></div><label class="inline-file">進化後の画像<input class="stage-image" type="file" accept="image/png,image/jpeg,image/webp"></label><span class="stage-image-note muted">${item.image?'登録済み画像を保持':'画像未設定（通常画像を使用）'}</span><button type="button" class="remove-row">この進化段階を削除</button>`;row.querySelector('.stage-name').value=item.name||'';row.dataset.image=item.image||'';row.querySelector('.stage-image').onchange=async e=>{try{const f=e.target.files?.[0];if(f){row.dataset.image=await fileData(f);row.querySelector('.stage-image-note').textContent='画像を設定しました';}}catch(err){$('editorMessage').textContent=err.message}};row.querySelector('.remove-row').onclick=()=>row.remove();wrap.append(row)}
+  function addEventRow(item={}){const wrap=$('eventRows');const row=document.createElement('div');row.className='editor-subcard event-row';row.innerHTML=`<label>イベント名<input class="event-name" maxlength="60" placeholder="例：はじめてのおでかけ"></label><div class="two-fields"><label>必要レベル<input class="event-level" type="number" min="1" max="999" value="${Math.max(1,Number(item.level)||1)}"></label><label>必要な親密度<input class="event-affinity" type="number" min="0" max="100" value="${clamp(Number(item.affinity)||0,0,100)}"></label></div><label>イベント内容<textarea class="event-text" rows="3" maxlength="3000" placeholder="イベントの内容を入力"></textarea></label><button type="button" class="remove-row">イベントを削除</button>`;row.querySelector('.event-name').value=item.name||'';row.querySelector('.event-text').value=item.text||'';row.dataset.id=item.id||uid();row.querySelector('.remove-row').onclick=()=>row.remove();wrap.append(row)}
+  function renderRoom(){const layer=$('characterLayer');layer.replaceChildren();if(exchange){const bubble=document.createElement('div');bubble.className='exchange-bubble';bubble.textContent=exchange.line;layer.append(bubble)}const visible=currentRoom==='shared'?state.characters:state.characters.filter(c=>c.id===selectedId);$('emptyRoom').classList.toggle('hidden',visible.length>0);$('roomCaption').textContent=currentRoom==='shared'?'みんなが過ごすお部屋':'選んだ子のお部屋';layer.dataset.count=String(visible.length);visible.forEach(c=>{const x=g(c.id),roomPlacements=currentRoom==='shared'?state.rooms.shared.placements:(state.rooms.individual[c.id]||(state.rooms.individual[c.id]={placements:{}})).placements,p=roomPlacements[c.id],b=document.createElement('button');b.type='button';b.className=`pet${selectedId===c.id?' selected':''}${p?' pet-dragged':''}`;if(p){b.style.left=p.x+'%';b.style.top=p.y+'%'}b.setAttribute('aria-label',c.name);if(exchange&&(exchange.a===c.id||exchange.b===c.id))b.disabled=true;const src=characterImage(c,x);b.append(src?imgNode(src):Object.assign(document.createElement('span'),{className:'pet-placeholder',textContent:'🐣'}));const nm=document.createElement('span');nm.className='pet-name';nm.textContent=c.name;b.append(nm);if(isSleeping(x)){const z=document.createElement('small');z.textContent='💤';b.append(z)}b.addEventListener('pointerdown',e=>{if(e.target.closest('.pet-name'))return;b.setPointerCapture?.(e.pointerId);const r=$('room').getBoundingClientRect(),rect=b.getBoundingClientRect();b.dataset.drag='0';b._start={x:e.clientX,y:e.clientY,px:p?.x??((rect.left+rect.width/2-r.left)/r.width*100),py:p?.y??((rect.top+rect.height/2-r.top)/r.height*100)};});b.addEventListener('pointermove',e=>{if(!b._start)return;const dx=e.clientX-b._start.x,dy=e.clientY-b._start.y;if(Math.abs(dx)+Math.abs(dy)>8)b.dataset.drag='1';if(b.dataset.drag==='1'){const r=$('room').getBoundingClientRect(),nx=clamp(b._start.px+dx/r.width*100,9,91),ny=clamp(b._start.py+dy/r.height*100,18,86);b.classList.add('pet-dragged');b.style.left=nx+'%';b.style.top=ny+'%';b.dataset.x=nx;b.dataset.y=ny;}});b.addEventListener('pointerup',async()=>{if(b.dataset.drag==='1'){roomPlacements[c.id]={x:Number(b.dataset.x),y:Number(b.dataset.y)};await save()}b._start=null;});b.addEventListener('pointercancel',()=>{b._start=null});b.addEventListener('click',e=>{e.stopPropagation();if(b.dataset.drag==='1'){b.dataset.drag='0';return}selectedId=c.id;renderRoom();renderSelected();checkEvents(c.id)});layer.append(b)});renderSelected()}
+  function renderSelected(){const panel=$('selectedPanel'),c=selectedId&&char(selectedId);panel.classList.toggle('hidden',!c);if(!c)return;const x=g(c.id);$('selectedName').textContent=c.name;$('selectedLevel').textContent=`Lv.${x.level} · ${isSleeping(x)?'睡眠中':'起きているよ'}`;$('statHunger').textContent=HUNGER[x.hunger];$('statMood').textContent=MOOD[x.mood];$('statAffinity').textContent=x.affinity;$('careMessage').textContent=`EXP ${Math.floor(x.exp)} / ${expNeeded(x.level)}　次のお世話まで ${Math.max(0,Math.ceil((x.cooldownUntil-now())/60000))}分`;
+    const bar=$('growthExtra');if(bar){bar.textContent=`お腹の減り方：${x.hungerSpeed==='slow'?'遅い':x.hungerSpeed==='fast'?'速い':'普通'}　起床 ${x.wake} / 就寝 ${x.sleep}`;}
+    const evo=$('evolutionButton');if(evo){const next=c.stages[x.stage];evo.classList.toggle('hidden',!next||x.level<Number(next.level||Infinity));evo.textContent=next?`進化する：${next.name||'次の姿'}`:'進化';}}
+  function card(c,container,book=false){const x=g(c.id),row=document.createElement('article');row.className='character-card';row.append(characterImage(c,x)?imgNode(characterImage(c,x)):Object.assign(document.createElement('div'),{className:'card-placeholder',textContent:'🐣'}));const info=document.createElement('div');info.className='card-info';const title=document.createElement('strong');title.textContent=c.name;const desc=document.createElement('span');desc.textContent=book?`${c.personality||'プロフィール未登録'} · 解放セリフ ${unlockedQuotes(c,x).length}件`:`Lv.${x.level} · ${MOOD[x.mood]} · ${HUNGER[x.hunger]}`;info.append(title,desc);row.append(info);if(!book){const actions=document.createElement('div');actions.className='card-actions';for(const [t,fn] of [['編集',()=>openEditor(c.id)],['削除',()=>deleteCharacter(c.id)]]){const b=document.createElement('button');b.textContent=t;b.onclick=fn;actions.append(b)}row.append(actions)}else{const b=document.createElement('button');b.className='secondary-button';b.textContent='詳細';b.onclick=()=>showProfile(c.id);row.append(b)}container.append(row)}
+  function renderList(){const el=$('characterList');el.replaceChildren();if(!state.characters.length){el.textContent='まだキャラクターがいません。';return}state.characters.forEach(c=>card(c,el))}
+  function renderBook(){const el=$('encyclopediaList');el.replaceChildren();state.characters.forEach(c=>card(c,el,true))}
+  function unlockedQuotes(c,x){return (c.quotes?.general||[]).filter(q=>Number(q.level||1)<=x.level)}
+  function showProfile(id){const c=char(id),x=g(id);if(!c)return;const lines=[`${c.name}　Lv.${x.level}`,c.personality||'',`一人称：${c.firstPerson||'未設定'} / 二人称：${c.secondPerson||'未設定'}`,`進化段階：${x.stage+1}`,`親密度：${x.affinity}`,`解放済みセリフ：`,...unlockedQuotes(c,x).map(q=>'「'+q.text+'」')];alert(lines.filter(Boolean).join('\n'))}
+  function addEditorFields(){if($('advancedEditor'))return;const box=document.createElement('div');box.id='advancedEditor';box.className='settings-card editor-advanced';box.innerHTML=`<h3>画像のバリエーション</h3><p class="muted">状態に合わせて画像が自動で切り替わります。未登録の画像は通常画像で代用します。</p><div class="image-grid">${filePickerMarkup('sleepImage','睡眠中')}${filePickerMarkup('happyImage','ご機嫌')}${filePickerMarkup('unhappyImage','不機嫌')}</div><div class="editor-subcard"><h4>その他の画像（複数登録可）</h4><p class="muted">機嫌が普通のとき、3〜5分ごとにランダムで表示します。</p><div id="otherImageList" class="image-grid"></div><label class="file-button">＋ その他の画像を追加<input id="otherImagesInput" type="file" accept="image/png,image/jpeg,image/webp" multiple></label></div><h3>育成設定</h3><div class="two-fields"><label>起床時刻<input id="wakeTime" type="time" value="08:00"></label><label>就寝時刻<input id="sleepTime" type="time" value="23:00"></label></div><label>お腹の減る速さ<select id="hungerSpeed"><option value="slow">遅い（12時間）</option><option value="normal">普通（8時間）</option><option value="fast">速い（5時間）</option></select></label><h3>進化</h3><p class="muted">必要レベルと進化後の名前・画像を登録できます。</p><div id="stageRows" class="repeat-list"></div><button type="button" class="secondary-button" id="addStageButton">＋ 進化段階を追加</button><h3>セリフ</h3><p class="muted">場面ごとにセリフを登録できます。解放レベルに達すると使用されます。</p>${quoteRowsMarkup()}<h3>イベント</h3><p class="muted">親密度とレベルの条件を満たすとイベントが発生します。</p><div id="eventRows" class="repeat-list"></div><button type="button" class="secondary-button" id="addEventButton">＋ イベントを追加</button><h3>交流相手</h3><p class="muted">登録済みキャラクターから選択できます（最大10人）。</p><div id="relationshipChoices" class="relationship-choices"></div>`;$('characterForm').querySelector('.form-actions').before(box);$('addStageButton').onclick=()=>addStageRow();$('addEventButton').onclick=()=>addEventRow();box.querySelectorAll('[data-add-quote]').forEach(b=>b.onclick=()=>addQuoteRow(b.dataset.addQuote));$('relationshipChoices').addEventListener('change',e=>{if(e.target.matches('input[type=checkbox]')){const checked=$('relationshipChoices').querySelectorAll('input:checked');if(checked.length>10){e.target.checked=false;$('editorMessage').textContent='交流相手は10人まで選べます';}else $('editorMessage').textContent='';}});$('otherImagesInput').onchange=async e=>{for(const f of [...(e.target.files||[])]){try{pendingOtherImages.push({id:uid(),image:await fileData(f)});}catch(err){$('editorMessage').textContent=err.message}}renderOtherImageList();e.target.value=''};for(const [id,key] of [['sleepImage','sleep'],['happyImage','happy'],['unhappyImage','unhappy']])$(id).onchange=async e=>{try{const f=e.target.files?.[0];if(f){pendingStateImages[key]=await fileData(f);renderStateImagePreview(key)}}catch(err){$('editorMessage').textContent=err.message}}}
+  function renderStateImagePreview(key){const id={sleep:'sleepImage',happy:'happyImage',unhappy:'unhappyImage'}[key],preview=$(`preview-${id}`),src=pendingStateImages[key]||editingImages()?.[key];preview.replaceChildren();if(src)preview.append(imgNode(src));else preview.textContent='＋'}
+  function editingImages(){const c=editingId?char(editingId):null;return c?.images||{}}
+  function renderOtherImageList(){const el=$('otherImageList');if(!el)return;el.replaceChildren();pendingOtherImages.forEach((item,i)=>{const card=document.createElement('div');card.className='other-image-card';card.append(imgNode(item.image));const b=document.createElement('button');b.type='button';b.className='remove-row';b.textContent='削除';b.onclick=()=>{pendingOtherImages.splice(i,1);renderOtherImageList()};card.append(b);el.append(card)})}
+  function renderRelationships(selected=[]){const el=$('relationshipChoices');el.replaceChildren();const candidates=state.characters.filter(c=>c.id!==editingId);if(!candidates.length){el.textContent='交流相手に選べるキャラクターがいません。';return}candidates.forEach(c=>{const label=document.createElement('label');label.className='relationship-option';const input=document.createElement('input');input.type='checkbox';input.value=c.id;input.checked=selected.includes(c.id);const name=document.createElement('span');name.textContent=c.name;label.append(input,name);el.append(label)})}
+  function openEditor(id=null){addEditorFields();editingId=id;pendingImage=null;pendingStateImages={};pendingOtherImages=[];const c=id?char(id):null,x=c?g(id):growthDefault();$('characterForm').reset();$('characterImage').required=!c?.image;$('editorTitle').textContent=c?'キャラクターを編集':'新しいキャラクター';$('characterName').value=c?.name||'';$('characterPersonality').value=c?.personality||'';$('characterFirstPerson').value=c?.firstPerson||'';$('characterSecondPerson').value=c?.secondPerson||'';$('characterOther').value=c?.other||'';$('imagePreview').replaceChildren();if(c?.image)$('imagePreview').append(imgNode(c.image));else $('imagePreview').textContent='+';$('wakeTime').value=x.wake;$('sleepTime').value=x.sleep;$('hungerSpeed').value=x.hungerSpeed;const images=c?.images||{};pendingOtherImages=(Array.isArray(images.others)?images.others:[]).map(v=>typeof v==='string'?{id:uid(),image:v}:{id:v.id||uid(),image:v.image}).filter(v=>v.image);for(const key of ['sleep','happy','unhappy'])renderStateImagePreview(key);renderOtherImageList();$('stageRows').replaceChildren();(c?.stages||[]).forEach(v=>addStageRow(v));$('eventRows').replaceChildren();(c?.events||[]).forEach(v=>addEventRow(v));for(const [key] of QUOTE_TYPES)$(`quotes-${key}`).replaceChildren();const quotes=c?.quotes||{};for(const [key] of QUOTE_TYPES)(quotes[key]||[]).forEach(v=>addQuoteRow(key,v));renderRelationships(c?.relationships||[]);$('editorMessage').textContent='';screen('editor')}
+  async function fileData(file){if(file.size>MAX_IMAGE)throw Error('画像は5MB以下にしてください');if(!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('PNG・JPG・WebP画像を選んでね');const raw=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(Error('画像を読み込めません'));r.readAsDataURL(file)});return new Promise(resolve=>{const image=new Image();image.onload=()=>{const scale=Math.min(1,1024/Math.max(image.width,image.height));const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0,canvas.width,canvas.height);canvas.toBlob(blob=>{if(!blob){resolve(raw);return}const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>resolve(raw);r.readAsDataURL(blob)},'image/webp',.88)};image.onerror=()=>resolve(raw);image.src=raw})}
+  function parseJSON(id,fallback){const v=$(id).value.trim();if(!v)return fallback;const parsed=JSON.parse(v);return parsed}
+  async function saveCharacter(e){e.preventDefault();try{const old=editingId?char(editingId):null,id=old?.id||uid(),image=pendingImage||old?.image;if(!image)throw Error('通常画像を登録してね');const stages=[...$('stageRows').querySelectorAll('.stage-row')].map(row=>({name:row.querySelector('.stage-name').value.trim(),level:Math.max(1,Number(row.querySelector('.stage-level').value)||1),image:row.dataset.image||undefined})).filter(v=>v.name);const quotes={};for(const [key] of QUOTE_TYPES){quotes[key]=[...$(`quotes-${key}`).querySelectorAll('.quote-row')].map(row=>({level:Math.max(1,Number(row.querySelector('.quote-level').value)||1),text:row.querySelector('.quote-text').value.trim()})).filter(v=>v.text)}const events=[...$('eventRows').querySelectorAll('.event-row')].map(row=>({id:row.dataset.id||uid(),name:row.querySelector('.event-name').value.trim(),level:Math.max(1,Number(row.querySelector('.event-level').value)||1),affinity:clamp(Number(row.querySelector('.event-affinity').value)||0,0,100),text:row.querySelector('.event-text').value.trim()})).filter(v=>v.name&&v.text);const relationships=[...$('relationshipChoices').querySelectorAll('input:checked')].map(v=>v.value).filter(v=>v!==id).slice(0,10);const oldImages=old?.images||{},images={sleep:pendingStateImages.sleep||oldImages.sleep||null,happy:pendingStateImages.happy||oldImages.happy||null,unhappy:pendingStateImages.unhappy||oldImages.unhappy||null,others:pendingOtherImages};const c={id,name:$('characterName').value.trim(),image,images,personality:$('characterPersonality').value.trim(),firstPerson:$('characterFirstPerson').value.trim(),secondPerson:$('characterSecondPerson').value.trim(),other:$('characterOther').value.trim(),stages,quotes,events,relationships,createdAt:old?.createdAt||now(),updatedAt:now()};if(!c.name)throw Error('名前を入力してね');if(old)state.characters=state.characters.map(a=>a.id===id?c:a);else{state.characters.push(c);state.growth[id]=growthDefault()}const x=g(id);x.wake=$('wakeTime').value||'08:00';x.sleep=$('sleepTime').value||'23:00';x.hungerSpeed=$('hungerSpeed').value;await save();selectedId=id;screen('characters');renderRoom()}catch(err){$('editorMessage').textContent=`保存できません：${err.message}`}}
+  async function deleteCharacter(id){const c=char(id);if(!c||!confirm(`「${c.name}」を削除する？育成データも削除されるよ。`))return;state.characters=state.characters.filter(a=>a.id!==id);delete state.growth[id];delete state.rooms.shared.placements[id];state.characters.forEach(a=>a.relationships=(a.relationships||[]).filter(r=>r!==id));if(selectedId===id)selectedId=null;await save();renderList();renderRoom()}
+  async function care(type){const c=selectedId&&char(selectedId);if(!c)return;const x=g(c.id);if(exchange&&(exchange.a===c.id||exchange.b===c.id)){$('careMessage').textContent='交流中は少し待ってね';return}if(x.cooldownUntil>now()){$('careMessage').textContent=`クールタイム中：あと${Math.ceil((x.cooldownUntil-now())/60000)}分`;return}const sleeping=isSleeping(x);if(sleeping){$('careMessage').textContent=`${c.name}は眠っているよ。起きるまで待ってね`;return}if(type==='feed'){x.hunger=clamp(x.hunger-2,0,3);x.mood=clamp(x.mood-2,0,4);x.exp+=5}else{const m=Math.floor(Math.random()*3),a=Math.floor(Math.random()*3);x.mood=clamp(x.mood-m,0,4);x.affinity=clamp(x.affinity+a,0,100);x.exp+=type==='poke'?3:10}x.cooldownUntil=now()+600000;levelUps(x);await save();renderSelected();renderRoom();const q=(c.quotes?.[type]||[]).filter(v=>Number(v.level||1)<=x.level);if(q.length)$('careMessage').textContent=q[Math.floor(Math.random()*q.length)].text}
+  function checkEvents(id){const c=char(id),x=g(id);if(!c)return;const ev=(c.events||[]).filter(e=>!x.seenEvents.includes(e.id||e.name)&&x.affinity>=Number(e.affinity||0)&&x.level>=Number(e.level||1)).sort((a,b)=>Number(a.affinity||0)-Number(b.affinity||0))[0];if(!ev)return;const body=ev.text||'';if(confirm(`${ev.name||'特別なイベント'}\n\n${body}\n\nイベントを見る？`)){x.seenEvents.push(ev.id||ev.name);save();alert('イベントを見たよ！')}}
+  function renderEvents(){const el=$('eventList');el.replaceChildren();for(const c of state.characters){const x=g(c.id);for(const ev of c.events||[]){const d=document.createElement('article');d.className='settings-card';d.textContent=`${c.name}：${ev.name||'イベント'}（親密度${ev.affinity||0} / Lv.${ev.level||1}）${x.seenEvents.includes(ev.id||ev.name)?' · 済':''}`;el.append(d)}}}
+  function attemptEvolution(){const c=selectedId&&char(selectedId);if(!c)return;const x=g(c.id),next=c.stages[x.stage];if(!next||x.level<Number(next.level||Infinity))return;if(!confirm(`${c.name}を「${next.name||'次の姿'}」に進化させる？`))return;x.stage++;x.exp=0;save().then(()=>{renderRoom();renderSelected()})}
+  function beginExchange(){if(exchange||currentRoom!=='shared')return;const ready=state.characters.filter(c=>g(c.id).exchangeNextAt<=now()&&(c.relationships||[]).some(id=>char(id)&&state.characters.some(b=>b.id===id)));if(!ready.length)return;const a=ready[Math.floor(Math.random()*ready.length)],x=g(a.id),partners=a.relationships.map(char).filter(Boolean).filter(b=>currentRoom==='shared');if(!partners.length){x.exchangeNextAt=now()+randInterval(30,60);return}const b=partners[Math.floor(Math.random()*partners.length)],y=g(b.id);if(isSleeping(x)||isSleeping(y)){x.exchangeNextAt=now()+randInterval(30,60);return}const talk=(a.quotes?.exchange||[]);const line=talk.length?talk[Math.floor(Math.random()*talk.length)].text:`${a.name}と${b.name}は楽しそうに過ごしているよ`;exchange={a:a.id,b:b.id,until:now()+15000,started:now(),line};x.exchangeNextAt=now()+randInterval(30,60);x.exchangeRemaining=15000;y.exchangeRemaining=15000;renderRoom();$('careMessage').textContent=line}
+  function tick(){const t=now();for(const c of state.characters){const x=g(c.id);if(exchange&&(c.id===exchange.a||c.id===exchange.b)){x.lastUpdatedAt=t;continue}progress(x,x.lastUpdatedAt||t,t)}if(exchange&&t>=exchange.until){const a=char(exchange.a),b=char(exchange.b);if(a&&b)state.exchangeLog.push({a:a.id,b:b.id,at:t});if(a)g(a.id).exchangeRemaining=null;if(b)g(b.id).exchangeRemaining=null;exchange=null;save()}if(!exchange)beginExchange();let refreshImages=false;for(const c of state.characters){const x=g(c.id),mode=isSleeping(x,t)?'sleep':x.mood<=1?'happy':x.mood>=3?'unhappy':'neutral',clock=otherImageClocks[c.id];if(imageModes[c.id]&&imageModes[c.id]!==mode)refreshImages=true;if(clock&&clock.nextAt<=t)refreshImages=true;}if(refreshImages)renderRoom();renderSelected();if(t%5000<1000)save().catch(()=>{})}
+  function exportBackup(){const blob=new Blob([JSON.stringify(state)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`little-garden-${new Date().toISOString().slice(0,10)}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);$('settingsMessage').textContent='バックアップを書き出したよ'}
+  async function importBackup(e){const f=e.target.files?.[0];if(!f)return;try{if(f.size>100*1024*1024)throw Error('ファイルが大きすぎます');const n=normalize(JSON.parse(await f.text()));if(!confirm('現在のデータを上書きして復元する？'))return;state=n;await save();selectedId=null;renderRoom();$('settingsMessage').textContent='復元したよ'}catch(err){$('settingsMessage').textContent=`読み込み失敗：${err.message}`}finally{e.target.value=''}}
+  function bind(){document.querySelectorAll('.nav-button').forEach(b=>b.onclick=()=>screen(b.dataset.screen));$('settingsShortcut').onclick=()=>screen('settings');$('addCharacterButton').onclick=$('emptyAddButton').onclick=()=>openEditor();$('backToCharacters').onclick=$('cancelEditor').onclick=()=>screen('characters');$('characterForm').onsubmit=saveCharacter;$('characterImage').onchange=async e=>{try{const f=e.target.files?.[0];if(!f)return;pendingImage=await fileData(f);$('imagePreview').replaceChildren(imgNode(pendingImage))}catch(err){$('editorMessage').textContent=err.message;e.target.value=''}};$('deselectButton').onclick=()=>{selectedId=null;renderRoom()};$('room').onclick=e=>{if(!e.target.closest('.pet')){selectedId=null;renderRoom()}};document.querySelectorAll('[data-care]').forEach(b=>b.onclick=()=>care(b.dataset.care));document.querySelectorAll('[data-room]').forEach(b=>b.onclick=()=>{currentRoom=b.dataset.room;document.querySelectorAll('[data-room]').forEach(x=>x.classList.toggle('active',x===b));renderRoom()});$('animationToggle').onchange=async e=>{state.settings.animation=e.target.checked;document.body.classList.toggle('reduce-motion',!e.target.checked);await save()};$('exportButton').onclick=exportBackup;$('importFile').onchange=importBackup;$('deleteAllButton').onclick=async()=>{if(!confirm('すべてのデータを削除する？'))return;state=defaultState();selectedId=null;await save();renderRoom();$('settingsMessage').textContent='削除したよ'};$('evolutionButton').onclick=attemptEvolution;$('eventNavButton').onclick=()=>screen('events');$('displaySpeed').onchange=async e=>{state.settings.displaySpeed=Number(e.target.value);await save()};}
+  async function init(){try{db=await openDB();state=normalize(await read()||defaultState());applyOffline();await save();addEditorFields();bind();$('animationToggle').checked=state.settings.animation!==false;$('displaySpeed').value=String(state.settings.displaySpeed||1);document.body.classList.toggle('reduce-motion',!state.settings.animation);renderRoom();renderList();setInterval(tick,1000)}catch(e){document.body.innerHTML=`<main style="padding:24px"><h1>保存領域を開けませんでした</h1><p>${String(e.message||e)}</p></main>`}}
+  if('serviceWorker'in navigator&&location.protocol==='https:')addEventListener('load',()=>navigator.serviceWorker.register('./service-worker.js').catch(()=>{}));init();
 })();

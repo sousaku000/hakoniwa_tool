@@ -4,7 +4,7 @@
   "lang": "ja",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#f7eee5",
-  "theme_color": "#f7eee5",
+  "background_color": "#dce6bc",
+  "theme_color": "#dce6bc",
   "description": "オリジナルキャラクターを育てるローカル型の箱庭育成ゲーム"
 }
