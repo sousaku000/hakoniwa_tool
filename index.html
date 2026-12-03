@@ -106,6 +106,35 @@
 
     <section id="screen-events" class="screen" aria-label="イベント一覧"><div class="section-heading"><div><p class="eyebrow">MEMORIES</p><h2>イベント記録</h2></div></div><div id="eventList"></div></section>
 
+    <section id="screen-exchange" class="screen" aria-label="交流">
+      <div class="section-heading"><div><p class="eyebrow">CONVERSATIONS</p><h2>キャラクター交流</h2></div></div>
+      <p class="muted">キャラクターごとのセリフセットを登録して、相手側の返信をあとから設定できます。返信候補は会話のたびにランダムで選ばれます。</p>
+      <div class="exchange-toolbar">
+        <button id="createExchangeSetButton" class="primary-button" type="button">＋ 交流セットを作る</button>
+        <button id="exportExchangeButton" class="secondary-button" type="button">セットを書き出す</button>
+        <button id="importExchangeButton" class="secondary-button" type="button">セットを読み込む</button>
+        <input id="exchangeImportFile" type="file" accept="application/json,.json" hidden>
+      </div>
+      <form id="exchangeSetForm" class="settings-card exchange-form hidden">
+        <h3>新しい交流セット</h3>
+        <label>セリフを登録するキャラクター<select id="exchangeOwner" required></select></label>
+        <label>交流相手<select id="exchangePartner" required></select></label>
+        <label>このペアの関係性<input id="exchangeRelationship" maxlength="500" placeholder="例：幼なじみ、ライバル、仲良し"></label>
+        <label>セット名<input id="exchangeTitle" maxlength="60" placeholder="例：いつものあいさつ"></label>
+        <p class="muted">ここでは最初に選んだキャラクター側のセリフだけを登録します。受け取った側の返信は、保存後にセット一覧から設定できます。</p>
+        <div id="exchangeLines" class="repeat-list"></div>
+        <button id="addExchangeLineButton" class="secondary-button" type="button">＋ セリフを追加</button>
+        <div class="form-actions"><button class="primary-button" type="submit">セットを保存</button><button id="cancelExchangeSet" class="secondary-button" type="button">キャンセル</button></div>
+        <p id="exchangeFormMessage" class="care-message" role="status"></p>
+      </form>
+      <h3 class="exchange-section-title">登録済みの交流セット</h3>
+      <div id="exchangeSetList"></div>
+      <h3 class="exchange-section-title">交流履歴</h3>
+      <p class="muted">実際に再生された会話内容を保存します。あとから返信候補を変更・削除しても、過去の履歴は変わりません。</p>
+      <div id="exchangeHistory"></div>
+      <p id="exchangeMessage" class="care-message" role="status"></p>
+    </section>
+
     <section id="screen-settings" class="screen" aria-label="設定">
       <div class="section-heading"><div><p class="eyebrow">SETTINGS</p><h2>設定・データ管理</h2></div></div>
       <div class="settings-card">
@@ -135,6 +164,7 @@
       <button class="nav-button active" data-screen="home"><span>⌂</span>ホーム</button>
       <button class="nav-button" data-screen="characters"><span>♡</span>キャラ</button>
       <button class="nav-button" data-screen="encyclopedia"><span>▤</span>図鑑</button>
+      <button class="nav-button" data-screen="exchange" id="exchangeNavButton"><span>💬</span>交流</button>
       <button class="nav-button" data-screen="settings"><span>⚙</span>設定</button>
     </nav>
   </main>

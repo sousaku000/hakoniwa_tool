@@ -84,7 +84,7 @@ textarea { resize:vertical; }
 .file-button { display:block; cursor:pointer; }
 .file-button input { display:none; }
 .empty-note,.footnote { color:var(--muted); font-size:12px; line-height:1.7; margin-top:14px; }
-.bottom-nav { position:fixed; z-index:10; bottom:0; left:50%; transform:translateX(-50%); width:min(100%,620px); display:grid; grid-template-columns:repeat(4,1fr); padding:8px 10px calc(8px + env(safe-area-inset-bottom)); background:#fffaf5f2; border-top:1px solid var(--line); backdrop-filter:blur(14px); }
+.bottom-nav { position:fixed; z-index:10; bottom:0; left:50%; transform:translateX(-50%); width:min(100%,620px); display:grid; grid-template-columns:repeat(5,1fr); padding:8px 10px calc(8px + env(safe-area-inset-bottom)); background:#fffaf5f2; border-top:1px solid var(--line); backdrop-filter:blur(14px); }
 .nav-button { display:flex; flex-direction:column; align-items:center; gap:3px; border:0; background:transparent; color:#a99a8e; font-size:10px; padding:4px; }
 .nav-button span { font-size:20px; line-height:1.2; }
 .nav-button.active { color:var(--peach-dark); font-weight:800; }
@@ -259,3 +259,31 @@ body[data-theme="dark"] .muted,body[data-theme="dark"] .nav-button { color:#c5cc
 .import-preview-card img { width:150px; height:150px; object-fit:contain; }
 .import-preview-card p { font-size:12px; line-height:1.6; }
 .import-preview-card .form-actions { width:100%; display:flex; flex-wrap:wrap; justify-content:center; gap:8px; }
+
+
+/* Pair-based conversation editor and immutable conversation history */
+.exchange-toolbar,.exchange-actions { display:flex; flex-wrap:wrap; gap:7px; margin:12px 0; }
+.exchange-toolbar button,.exchange-actions button { flex:1 1 auto; }
+.exchange-form { display:grid; gap:10px; }
+.exchange-form label { display:grid; gap:6px; font-size:12px; font-weight:700; }
+.exchange-form input,.exchange-form select,.exchange-form textarea { width:100%; }
+.exchange-line-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:8px; padding:9px; border:1px solid var(--edge); background:var(--panel2); }
+.exchange-line-row textarea { min-width:0; }
+.exchange-section-title { margin:22px 0 8px; padding:8px; border:2px solid var(--edge); background:var(--panel2); color:var(--ink); }
+.exchange-set-card h3,.history-card h3 { margin-bottom:8px; }
+.reply-editor { margin:10px 0; padding:9px; border:1px dashed var(--edge); background:var(--panel2); }
+.reply-editor summary { cursor:pointer; font-size:12px; font-weight:700; }
+.reply-line { display:grid; gap:6px; margin:10px 0; font-size:11px; }
+.reply-line span { line-height:1.6; overflow-wrap:anywhere; }
+.history-line { margin:7px 0; padding:8px 10px; border-left:3px solid var(--accent); background:var(--panel2); color:var(--ink); font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
+body[data-theme] { background:var(--room2); color:var(--ink); }
+body[data-theme] .app-shell { background:var(--room2); border-color:var(--edge); }
+body[data-theme] .topbar { background:var(--panel); color:var(--ink); border-color:var(--edge) !important; }
+body[data-theme] .empty-room { background:var(--panel2); color:var(--ink); border-color:var(--edge) !important; }
+body[data-theme] .editor-subcard,body[data-theme] .repeat-row,body[data-theme] .relationship-option,body[data-theme] .other-image-card { background:var(--panel2); color:var(--ink); border-color:var(--edge); }
+body[data-theme] .exchange-line-row,body[data-theme] .reply-editor { background:var(--panel2); color:var(--ink); border-color:var(--edge); }
+body[data-theme] .care-reaction,body[data-theme] .pet .pet-name { background:var(--panel); color:var(--ink); border-color:var(--edge); }
+body[data-theme="dark"] .exchange-form input,body[data-theme="dark"] .exchange-form textarea,body[data-theme="dark"] .exchange-form select,body[data-theme="dark"] .reply-line textarea { background:#252b39; color:#f4f0df; border-color:#8996b1; }
+
+.pair-relation-field { display:grid; gap:6px; margin:8px 0; font-size:11px; font-weight:700; color:var(--ink); }
+.pair-relation-field button { justify-self:start; }
