@@ -1,4 +1,4 @@
-const CACHE_NAME = "little-garden-shell-v2-3";
+const CACHE_NAME = "little-garden-shell-v2-4";
 const FILES = ["./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest"];
 
 self.addEventListener("install", event => {

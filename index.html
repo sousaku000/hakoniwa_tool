@@ -67,7 +67,7 @@
     <section id="screen-characters" class="screen" aria-label="キャラクター管理">
       <div class="section-heading">
         <div><p class="eyebrow">CHARACTERS</p><h2>キャラクター管理</h2></div>
-        <button id="addCharacterButton" class="primary-button">＋ 新規登録</button>
+        <div class="character-tools"><button id="addCharacterButton" class="primary-button">＋ 新規登録</button><button id="importCharacterButton" class="secondary-button" type="button">他の人のキャラを追加</button><button id="sampleCharactersButton" class="secondary-button" type="button">サンプル2体を追加</button><input id="characterImportFile" type="file" accept="application/json,.json" hidden></div>
       </div>
       <div id="characterList" class="character-list"></div>
     </section>
@@ -109,7 +109,7 @@
     <section id="screen-settings" class="screen" aria-label="設定">
       <div class="section-heading"><div><p class="eyebrow">SETTINGS</p><h2>設定・データ管理</h2></div></div>
       <div class="settings-card">
-        <h3>表示</h3>
+        <h3>画面カラー</h3><label>テーマ<select id="themeSelect"><option value="mint">ミント</option><option value="pink">ピンク</option><option value="blue">ブルー</option><option value="purple">ラベンダー</option><option value="cream">クリーム</option><option value="dark">レトロダーク</option></select></label>
         <label class="toggle-row"><span>アニメーション</span><input id="animationToggle" type="checkbox" checked></label>
       </div>
       <div class="settings-card">
@@ -128,6 +128,9 @@
       <p class="footnote">データはこの端末のブラウザ内に保存されます。ブラウザのデータ削除や端末変更に備えて、定期的にバックアップしてください。</p>
     </section>
 
+    <div id="characterImportPreview" class="import-preview hidden" role="dialog" aria-modal="true" aria-labelledby="importPreviewName">
+      <div class="import-preview-card"><h3>キャラクターを追加</h3><img id="importPreviewImage" alt="読み込むキャラクターの画像"><strong id="importPreviewName"></strong><p id="importPreviewInfo" class="muted"></p><div class="form-actions"><button id="confirmCharacterImport" class="primary-button" type="button">このキャラを追加</button><button id="cancelCharacterImport" class="secondary-button" type="button">キャンセル</button></div></div>
+    </div>
     <nav class="bottom-nav" aria-label="メインメニュー">
       <button class="nav-button active" data-screen="home"><span>⌂</span>ホーム</button>
       <button class="nav-button" data-screen="characters"><span>♡</span>キャラ</button>
