@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f7eee5">
+  <meta name="description" content="オリジナルキャラクターを育てるローカル型の箱庭育成ゲーム">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+  <title>ちいさな箱庭</title>
+</head>
+<body>
+  <main id="app" class="app-shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">MY LITTLE GARDEN</p>
+        <h1>ちいさな箱庭</h1>
+      </div>
+      <button class="icon-button" id="settingsShortcut" aria-label="設定">⚙</button>
+    </header>
+
+    <section id="screen-home" class="screen active" aria-label="ホーム">
+      <div class="room-toolbar">
+        <div class="room-switch" role="group" aria-label="部屋の切り替え">
+          <button class="chip active" data-room="shared">みんなの部屋</button>
+          <button class="chip" data-room="individual">個別の部屋</button>
+        </div>
+        <span id="roomCaption" class="muted">みんなが過ごすお部屋</span>
+      </div>
+      <div id="room" class="room">
+        <div class="window-glow"></div>
+        <div class="room-floor"></div>
+        <div id="emptyRoom" class="empty-room">
+          <div class="empty-illustration">☁️</div>
+          <strong>お部屋はまだ静かです</strong>
+          <span>キャラクターを登録して、お迎えしてみよう。</span>
+          <button class="primary-button" id="emptyAddButton">キャラクターを登録</button>
+        </div>
+        <div id="characterLayer" class="character-layer"></div>
+      </div>
+      <section id="selectedPanel" class="selected-panel hidden" aria-live="polite">
+        <div class="selected-heading">
+          <div>
+            <strong id="selectedName">キャラクター</strong>
+            <span id="selectedLevel" class="muted">Lv.1</span>
+          </div>
+          <button class="text-button" id="deselectButton">とじる</button>
+        </div>
+        <div class="stats">
+          <div class="stat"><span>お腹</span><strong id="statHunger">普通</strong></div>
+          <div class="stat"><span>機嫌</span><strong id="statMood">普通</strong></div>
+          <div class="stat"><span>親密度</span><strong id="statAffinity">0</strong></div>
+        </div>
+        <div class="care-actions">
+          <button class="care-button" data-care="feed">🍚 ごはん</button>
+          <button class="care-button" data-care="poke">👉 つっつく</button>
+          <button class="care-button" data-care="play">🎈 遊ぶ</button>
+        </div>
+        <p id="careMessage" class="care-message" role="status"></p>
+      </section>
+    </section>
+
+    <section id="screen-characters" class="screen" aria-label="キャラクター管理">
+      <div class="section-heading">
+        <div><p class="eyebrow">CHARACTERS</p><h2>キャラクター管理</h2></div>
+        <button id="addCharacterButton" class="primary-button">＋ 新規登録</button>
+      </div>
+      <div id="characterList" class="character-list"></div>
+    </section>
+
+    <section id="screen-editor" class="screen" aria-label="キャラクター編集">
+      <div class="section-heading">
+        <div><p class="eyebrow">EDIT CHARACTER</p><h2 id="editorTitle">新しいキャラクター</h2></div>
+        <button id="backToCharacters" class="text-button">戻る</button>
+      </div>
+      <form id="characterForm" class="editor-form">
+        <label class="image-picker">
+          <span id="imagePreview" class="image-preview">＋</span>
+          <span><strong>通常画像</strong><small>PNG・JPG・WebP / 5MBまで</small></span>
+          <input id="characterImage" type="file" accept="image/png,image/jpeg,image/webp" required>
+        </label>
+        <label>名前<input id="characterName" maxlength="30" required placeholder="キャラクターの名前"></label>
+        <label>性格<textarea id="characterPersonality" rows="3" placeholder="どんな性格？"></textarea></label>
+        <div class="two-fields">
+          <label>一人称<input id="characterFirstPerson" placeholder="例：ぼく"></label>
+          <label>二人称<input id="characterSecondPerson" placeholder="例：きみ"></label>
+        </div>
+        <label>その他<textarea id="characterOther" rows="2" placeholder="好きなもの、特徴など"></textarea></label>
+        <div class="form-actions">
+          <button type="submit" class="primary-button">保存する</button>
+          <button type="button" id="cancelEditor" class="secondary-button">キャンセル</button>
+        </div>
+        <p id="editorMessage" class="care-message" role="status"></p>
+      </form>
+    </section>
+
+    <section id="screen-encyclopedia" class="screen" aria-label="図鑑">
+      <div class="section-heading"><div><p class="eyebrow">COLLECTION</p><h2>図鑑</h2></div></div>
+      <p class="empty-note">登録したキャラクターのプロフィールや進化した姿を、ここで確認できるようにしていくよ。</p>
+      <div id="encyclopediaList" class="character-list"></div>
+    </section>
+
+    <section id="screen-settings" class="screen" aria-label="設定">
+      <div class="section-heading"><div><p class="eyebrow">SETTINGS</p><h2>設定・データ管理</h2></div></div>
+      <div class="settings-card">
+        <h3>表示</h3>
+        <label class="toggle-row"><span>アニメーション</span><input id="animationToggle" type="checkbox" checked></label>
+      </div>
+      <div class="settings-card">
+        <h3>セーブデータ</h3>
+        <p class="muted">キャラクター画像を含むデータをJSONで書き出せます。</p>
+        <div class="stack-actions">
+          <button id="exportButton" class="secondary-button">バックアップを書き出す</button>
+          <label class="file-button">バックアップを読み込む<input id="importFile" type="file" accept="application/json,.json"></label>
+          <button id="deleteAllButton" class="danger-button">すべてのデータを削除</button>
+        </div>
+        <p id="settingsMessage" class="care-message" role="status"></p>
+      </div>
+      <p class="footnote">データはこの端末のブラウザ内に保存されます。ブラウザのデータ削除や端末変更に備えて、定期的にバックアップしてください。</p>
+    </section>
+
+    <nav class="bottom-nav" aria-label="メインメニュー">
+      <button class="nav-button active" data-screen="home"><span>⌂</span>ホーム</button>
+      <button class="nav-button" data-screen="characters"><span>♡</span>キャラ</button>
+      <button class="nav-button" data-screen="encyclopedia"><span>▤</span>図鑑</button>
+      <button class="nav-button" data-screen="settings"><span>⚙</span>設定</button>
+    </nav>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

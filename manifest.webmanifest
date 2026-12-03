@@ -1,0 +1,10 @@
+{
+  "name": "ちいさな箱庭",
+  "short_name": "ちいさな箱庭",
+  "lang": "ja",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f7eee5",
+  "theme_color": "#f7eee5",
+  "description": "オリジナルキャラクターを育てるローカル型の箱庭育成ゲーム"
+}
